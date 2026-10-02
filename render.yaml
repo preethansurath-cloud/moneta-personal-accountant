@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: moneta
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
+      - key: AUTH_PEPPER
+        generateValue: true
+      - key: TRUST_PROXY
+        value: "1"
