@@ -149,6 +149,12 @@ app.get('/', (_req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
 });
 
+app.get('/ai-engine.js', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.type('application/javascript');
+  res.sendFile(path.join(__dirname, 'ai-engine.js'));
+});
+
 app.get('/api/health', async (_req, res) => {
   try {
     await query('SELECT 1 AS ok');
