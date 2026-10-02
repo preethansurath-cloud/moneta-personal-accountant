@@ -25,6 +25,8 @@ const authPepper = process.env.AUTH_PEPPER?.trim() || process.env.PIN_PEPPER?.tr
 if (isProduction && authPepper.length < 32) throw new Error('AUTH_PEPPER must be at least 32 characters.');
 if (isProduction && isSqlite) throw new Error('DATABASE_URL is required in production; local SQLite is for development only.');
 if (isProduction && process.env.DATABASE_SSL !== 'true') throw new Error('DATABASE_SSL=true is required in production.');
+const databaseSslMode = process.env.DATABASE_SSL_MODE?.trim().toLowerCase() || 'verify-full';
+if (!['verify-full', 'require'].includes(databaseSslMode)) throw new Error('DATABASE_SSL_MODE must be verify-full or require.');
 if (isProduction && !APP_ORIGIN.startsWith('https://')) throw new Error('Set APP_ORIGIN to the exact HTTPS site origin in production.');
 
 let pool = null;
@@ -37,7 +39,7 @@ if (isSqlite) {
 } else {
   pool = new Pool({
     connectionString: process.env.DATABASE_URL,
-    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: true } : false,
+    ssl: process.env.DATABASE_SSL === 'true' ? { rejectUnauthorized: databaseSslMode !== 'require' } : false,
     max: 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
