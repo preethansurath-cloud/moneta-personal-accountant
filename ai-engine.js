@@ -146,23 +146,48 @@ function voiceStatus(message){
   if(el)el.textContent=message;
   if(message)toast(message);
 }
-function voiceControl(){
-  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!SR){voiceStatus('Voice input is not available in this browser. You can still type your question.');return}
+function voiceSupport(){return window.SpeechRecognition||window.webkitSpeechRecognition}
+function refreshVoicePage(){if(page==='Voice assistant')render()}
+function disableVoiceControl(){
+  voiceEnabled=false;voiceSleepMode=false;
+  if(voiceRestartTimer){clearTimeout(voiceRestartTimer);voiceRestartTimer=null}
   if(voiceRecognition){try{voiceRecognition.abort()}catch{}voiceRecognition=null}
+  voiceStatus('Voice control is off. To start again, press Enable voice control or use Alt + V.');refreshVoicePage();
+}
+function enableVoiceControl(){
+  if(!voiceSupport()){voiceStatus('Voice input is not available in this browser. Use Chrome or Edge and allow microphone access.');return}
+  voiceEnabled=true;voiceSleepMode=false;voiceControl();refreshVoicePage();
+}
+function voiceControl(){
+  const SR=voiceSupport();
+  if(!SR){voiceStatus('Voice input is not available in this browser. Use Chrome or Edge and allow microphone access.');return}
+  if(voiceRecognition){voiceStatus(voiceSleepMode?'Voice is sleeping. Say “Moneta wake up”.':'Voice control is already listening.');return}
+  if(!voiceEnabled)voiceEnabled=true;
   const recognition=new SR();voiceRecognition=recognition;
   recognition.lang=data.prefs.language==='Tamil'?'ta-IN':'en-IN';
-  recognition.interimResults=false;recognition.maxAlternatives=1;
+  recognition.continuous=true;recognition.interimResults=false;recognition.maxAlternatives=2;
   recognition.onresult=e=>{
-    const heard=e.results[0][0].transcript.trim();voiceRecognition=null;
-    const outcome=runVoiceCommand(heard);
-    if(outcome.handled){voiceStatus('Voice command: '+heard+'. '+outcome.message);return}
-    chat.push({role:'user',text:heard});const result=monetaAnswer(heard);chat.push({...result,role:'assistant',userQuery:heard});persistAIConversation();go('Ask AI');
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      if(!e.results[i].isFinal)continue;
+      const heard=e.results[i][0].transcript.trim();
+      const outcome=runVoiceCommand(heard);
+      if(outcome.handled){voiceStatus('Voice command: '+heard+'. '+outcome.message);continue}
+      if(voiceSleepMode){voiceStatus('Voice is sleeping. Say “Moneta wake up” to continue.');continue}
+      chat.push({role:'user',text:heard});const result=monetaAnswer(heard);chat.push({...result,role:'assistant',userQuery:heard});persistAIConversation();go('Ask AI');
+    }
   };
-  recognition.onerror=e=>{voiceRecognition=null;voiceStatus(e.error==='not-allowed'?'Microphone access was not allowed. You can still type your request.':'I could not hear that clearly. Try again or type your question.')};
-  recognition.onend=()=>{if(voiceRecognition===recognition)voiceRecognition=null};
-  voiceStatus(data.prefs.language==='Tamil'?'கேட்கிறேன்… தமிழில் கட்டளை சொல்லுங்கள்.':'Listening… say a command or ask Moneta a money question.');
-  recognition.start();
+  recognition.onerror=e=>{
+    voiceRecognition=null;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){voiceEnabled=false;voiceSleepMode=false;voiceStatus('Microphone access was not allowed. In your browser, allow Microphone for Moneta, then press Enable voice control again.');refreshVoicePage();return}
+    if(e.error==='aborted')return;
+    voiceStatus(e.error==='no-speech'?'I did not hear speech. Still listening…':'Voice recognition had a temporary problem. I will try again.');
+  };
+  recognition.onend=()=>{
+    if(voiceRecognition===recognition)voiceRecognition=null;
+    if(voiceEnabled&&!voiceRestartTimer)voiceRestartTimer=setTimeout(()=>{voiceRestartTimer=null;voiceControl()},350);
+  };
+  voiceStatus(voiceSleepMode?'Voice is sleeping. Say “Moneta wake up” to continue.':data.prefs.language==='Tamil'?'கேட்கிறேன்… “வாய்ஸ் நிறுத்து” என்று சொல்லி நிறுத்தலாம்.':'Listening continuously… say “voice off” to stop or “voice sleep” to pause.');
+  try{recognition.start()}catch{voiceRecognition=null;voiceStatus('Voice could not start. Press Enable voice control again and allow microphone access.')}
 }
 function runVoiceCommand(heard){
   const q=String(heard||'').toLowerCase().trim();
@@ -184,7 +209,10 @@ function runVoiceCommand(heard){
     ['Accessibility',/\b(accessibility|large text|high contrast)\b|அணுகல்/],
     ['Settings',/\b(settings?|profile)\b|செட்டிங்ஸ்/]
   ];
-  if(/\b(stop listening|stop voice|cancel listening)\b|கேட்பதை நிறுத்து|வாய்ஸ் நிறுத்து/.test(q)){if(voiceRecognition)voiceRecognition.abort();return {handled:true,message:'Voice listening stopped.'}}
+  if(voiceSleepMode&&/\b(moneta wake up|wake up|voice on|start voice|start listening)\b|மொனிட்டா எழு|மொனெட்டா எழு|வாய்ஸ் ஆன்|குரல் தொடங்கு/.test(q)){voiceSleepMode=false;return {handled:true,message:'Voice is awake and ready.'}}
+  if(/\b(stop listening|stop voice|cancel listening|voice off|turn voice off|turn off voice)\b|கேட்பதை நிறுத்து|வாய்ஸ் நிறுத்து|குரல் நிறுத்து|வாய்ஸ் ஆஃப்/.test(q)){disableVoiceControl();return {handled:true,message:'Voice control is off.'}}
+  if(/\b(voice sleep|sleep mode|pause voice)\b|வாய்ஸ் தூங்கு|குரல் இடைநிறுத்து/.test(q)){voiceSleepMode=true;return {handled:true,message:'Voice is sleeping. Say “Moneta wake up” when you are ready.'}}
+  if(/\b(voice on|start voice|start listening)\b|வாய்ஸ் ஆன்|குரல் தொடங்கு/.test(q))return {handled:true,message:'Voice control is already enabled.'}
   if(/\b(speak tamil|tamil language|tamil pesu)\b|தமிழில் பேசு|தமிழ் மொழி/.test(q)){data.prefs.language='Tamil';save();render();return {handled:true,message:'Tamil voice mode selected.'}}
   if(/\b(speak english|english language|english pesu)\b|ஆங்கிலத்தில் பேசு|இங்கிலீஷ்/.test(q)){data.prefs.language='English';save();render();return {handled:true,message:'English voice mode selected.'}}
   const expense=q.match(/(?:add|save|record|சேர்|பதிவு செய்)\s*(?:₹|rs\.?|inr)?\s*([\d,]+)\s*(?:for|to|under|food|groceries|coffee|சாப்பாடு|உணவு)?/i);
@@ -205,7 +233,16 @@ function stopSpeech(){if(window.speechSynthesis){window.speechSynthesis.cancel()
 function voiceAssistantPage(){
   return title('Voice assistant','Control Moneta or ask about money with your voice.')+
   '<section class="card voice-panel"><div class="card-head"><div><h2>🎙 Voice control</h2><p>Use English, Tamil or Tanglish commands. Speech support depends on your browser.</p></div><span class="tag">'+esc(data.prefs.language)+'</span></div>'+
-  '<div class="actions"><button class="button primary" onclick="voiceControl()">Start listening</button><button class="button outline" onclick="stopSpeech()">Stop read aloud</button></div><p class="hint voice-status" id="voice-status" role="status" aria-live="polite">Say a page command, or ask a finance question. Voice changes to money records always ask for confirmation.</p>'+
+  '<div class="actions"><button class="button primary" aria-pressed="'+(voiceEnabled?'true':'false')+'" onclick="enableVoiceControl()">'+(voiceEnabled?'🎙 Listening is on':'🎙 Enable voice control')+'</button><button class="button outline" onclick="disableVoiceControl()">Voice off</button><button class="button outline" onclick="stopSpeech()">Stop read aloud</button></div><p class="hint voice-status" id="voice-status" role="status" aria-live="polite">'+(voiceEnabled?(voiceSleepMode?'Voice is sleeping. Say “Moneta wake up”.':'Voice is on and listening continuously. Say “voice off” to stop.'):'Press Enable voice control or Alt + V. First use asks for microphone permission.')+'</p>'+
   '<div class="grid lesson-grid" style="margin-top:16px"><article class="card"><h3>English</h3><p class="hint">“Open savings”<br>“Go to tax page”<br>“Open loan calculator”<br>“Can I afford a ₹20,000 phone?”</p></article><article class="card"><h3>Tanglish</h3><p class="hint">“Savings page open pannu”<br>“Tax page kaatu”<br>“Loan calculator open pannu”<br>“₹20,000 phone vangalaama?”</p></article><article class="card"><h3>தமிழ்</h3><p class="hint">“சேமிப்பு பக்கத்தை காட்டு”<br>“வரி பக்கத்தை திற”<br>“கடன் கணக்கீட்டை காட்டு”<br>“₹20,000 போன் வாங்கலாமா?”</p></article></div>'+
-  '<div class="result"><b>Safe record changes</b><br>For example, “Add ₹500 for food” or “₹500 food செலவு சேர்” will ask you to confirm before saving. Bank links, payments and money transfers are never made by voice.</div></section>';
+  '<div class="result"><b>Accessible hands-free use</b><br>First time: press <b>Enable voice control</b> or press <b>Alt + V</b>, then allow the browser microphone prompt. After that, say “voice sleep” / “வாய்ஸ் தூங்கு” to pause commands and “Moneta wake up” / “வாய்ஸ் ஆன்” to continue. Say “voice off” / “வாய்ஸ் நிறுத்து” to turn the microphone off. A fully off microphone cannot hear a voice command to restart, so use the button or Alt + V to turn it on again.<br><br><b>Safe record changes</b><br>For example, “Add ₹500 for food” or “₹500 food செலவு சேர்” will ask you to confirm before saving. Bank links, payments and money transfers are never made by voice.</div></section>';
+}
+
+if(!window.monetaVoiceShortcutBound){
+  window.monetaVoiceShortcutBound=true;
+  document.addEventListener('keydown',event=>{
+    if(!event.altKey||event.key.toLowerCase()!=='v')return;
+    event.preventDefault();
+    if(voiceEnabled)disableVoiceControl();else enableVoiceControl();
+  });
 }
