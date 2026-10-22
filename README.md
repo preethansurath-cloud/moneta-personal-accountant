@@ -39,3 +39,14 @@ Account recovery and email verification are not implemented yet. Existing financ
 - `POST /api/auth/login` — verifies email/password and sets the session cookie.
 - `GET /api/auth/me` — returns the current user from the session.
 - `POST /api/auth/logout` — revokes the session and clears the cookie.
+
+## Financial ecosystem catalogue
+
+Moneta includes four connected, explainable modules: **Government Scheme Finder (Signal Match)**, **Insurance Advisor (Cover Lens)**, **Savings & Investment Planner (Pocket Path)**, and **Smart Credit Card Advisor (Card Compass)**. Each recommendation shows an official source, a verification status, and a review date. The first catalogue is stored in `trusted-finance-catalogue.json` and is seeded idempotently into the database at server startup.
+
+- Scheme Finder sends users to official myScheme and Tamil Nadu government directories; it labels results as possible matches, never as approved benefits.
+- Insurance Advisor calculates only a personal planning guardrail. It does not estimate or promise insurer premiums.
+- Savings Planner calculates contribution time without assuming investment returns. Rates are displayed as source values and must be verified before investing.
+- Credit Advisor never asks for a card number, PIN, CVV, OTP, bank password, or account credentials. It prioritizes paying the full statement before showing an illustrative rewards comparison.
+
+To refresh catalogue data after reviewing official sources, update `trusted-finance-catalogue.json` and restart the server. An optional protected refresh endpoint is available only when `CATALOGUE_ADMIN_TOKEN` is configured: `POST /api/catalogue/admin/refresh` with the matching `x-moneta-admin-token` header.

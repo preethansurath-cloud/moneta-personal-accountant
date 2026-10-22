@@ -36,3 +36,63 @@ CREATE TABLE IF NOT EXISTS moneta_sessions (
 );
 CREATE INDEX IF NOT EXISTS moneta_sessions_user_idx ON moneta_sessions (user_id);
 CREATE INDEX IF NOT EXISTS moneta_sessions_expiry_idx ON moneta_sessions (expires_at);
+
+-- Official-source catalogue; mutable values retain their verification date.
+CREATE TABLE IF NOT EXISTS source_registry (
+  id text PRIMARY KEY,
+  authority text NOT NULL,
+  source_url text NOT NULL UNIQUE,
+  verification_status text NOT NULL,
+  last_verified_at timestamptz,
+  effective_from text,
+  notes text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS government_schemes (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  scope text NOT NULL,
+  states_json text NOT NULL DEFAULT '[]',
+  category text NOT NULL,
+  short_benefit text NOT NULL,
+  eligibility_json text NOT NULL DEFAULT '{}',
+  deadline_text text,
+  apply_url text NOT NULL,
+  source_id text NOT NULL REFERENCES source_registry(id),
+  verification_status text NOT NULL,
+  last_verified_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS insurance_products (
+  id text PRIMARY KEY, provider_name text NOT NULL, product_name text NOT NULL,
+  category text NOT NULL, coverage_summary text NOT NULL, premium_text text NOT NULL,
+  exclusions_text text NOT NULL, waiting_period_text text NOT NULL, eligibility_text text NOT NULL,
+  source_url text NOT NULL, source_id text NOT NULL REFERENCES source_registry(id),
+  verification_status text NOT NULL, last_verified_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS savings_products (
+  id text PRIMARY KEY, name text NOT NULL, provider text NOT NULL, product_type text NOT NULL,
+  rate_text text NOT NULL, effective_date_text text NOT NULL, min_investment_text text NOT NULL,
+  lock_in_text text NOT NULL, tax_text text NOT NULL, risk_text text NOT NULL,
+  withdrawal_text text NOT NULL, source_url text NOT NULL,
+  source_id text NOT NULL REFERENCES source_registry(id), verification_status text NOT NULL,
+  last_verified_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS credit_cards (
+  id text PRIMARY KEY, issuer text NOT NULL, card_name text NOT NULL,
+  joining_fee_text text NOT NULL, annual_fee_text text NOT NULL, renewal_waiver_text text NOT NULL,
+  online_reward_rate double precision, offline_reward_rate double precision, monthly_cap_text text NOT NULL,
+  benefit_text text NOT NULL, exclusions_text text NOT NULL, income_requirement_text text NOT NULL,
+  apr_text text NOT NULL, cash_advance_text text NOT NULL, official_url text NOT NULL,
+  terms_url text NOT NULL, source_id text NOT NULL REFERENCES source_registry(id),
+  verification_status text NOT NULL, last_verified_at timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS user_recommendations (
+  id text PRIMARY KEY, user_id text NOT NULL, module text NOT NULL,
+  input_json text NOT NULL, result_json text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS user_recommendations_user_idx ON user_recommendations (user_id, created_at);

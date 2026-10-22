@@ -155,6 +155,12 @@ app.get('/ai-engine.js', (_req, res) => {
   res.sendFile(path.join(__dirname, 'ai-engine.js'));
 });
 
+app.get('/ecosystem.js', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.type('application/javascript');
+  res.sendFile(path.join(__dirname, 'ecosystem.js'));
+});
+
 app.get('/api/health', async (_req, res) => {
   try {
     await query('SELECT 1 AS ok');
@@ -275,6 +281,84 @@ app.get('/api/auth/me', async (req, res) => {
   }
 });
 
+async function getSessionUser(req) {
+  const token = readCookie(req, COOKIE_NAME);
+  if (!token) return null;
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const { rows } = await query(
+    `SELECT u.id, u.email, u.display_name, s.expires_at
+       FROM moneta_sessions s JOIN moneta_users u ON u.id = s.user_id
+      WHERE s.token_hash = $1`,
+    [tokenHash],
+  );
+  if (!rows[0] || new Date(rows[0].expires_at).getTime() <= Date.now()) return null;
+  return rows[0];
+}
+
+async function requireAuth(req, res, next) {
+  try {
+    const user = await getSessionUser(req);
+    if (!user) return res.status(401).json({ message: 'Sign in to use your private Moneta recommendations.' });
+    req.monetaUser = user;
+    next();
+  } catch (error) {
+    console.error('Catalogue session lookup failed:', error.code || error.name || 'database error');
+    res.status(503).json({ message: 'Moneta is temporarily unable to load your secure catalogue.' });
+  }
+}
+
+app.get('/api/catalogue/all', requireAuth, async (_req, res) => {
+  try {
+    const [sources, schemes, insurance, savings, cards] = await Promise.all([
+      query('SELECT * FROM source_registry ORDER BY authority'),
+      query('SELECT * FROM government_schemes ORDER BY name'),
+      query('SELECT * FROM insurance_products ORDER BY category'),
+      query('SELECT * FROM savings_products ORDER BY name'),
+      query('SELECT * FROM credit_cards ORDER BY issuer, card_name'),
+    ]);
+    res.json({ sources: sources.rows, schemes: schemes.rows, insurance: insurance.rows, savings: savings.rows, cards: cards.rows });
+  } catch (error) {
+    console.error('Catalogue read failed:', error.code || error.name || 'database error');
+    res.status(503).json({ message: 'Trusted catalogue is temporarily unavailable.' });
+  }
+});
+
+app.post('/api/catalogue/recommendations', originGuard, requireAuth, async (req, res) => {
+  const module = typeof req.body?.module === 'string' ? req.body.module.slice(0, 48) : '';
+  const input = req.body?.input;
+  const result = req.body?.result;
+  if (!['schemes', 'insurance', 'savings', 'credit'].includes(module) || !input || !result) {
+    return res.status(400).json({ message: 'Recommendation details are incomplete.' });
+  }
+  const inputJson = JSON.stringify(input);
+  const resultJson = JSON.stringify(result);
+  if (inputJson.length > 6000 || resultJson.length > 12000) return res.status(413).json({ message: 'Recommendation is too large to save.' });
+  try {
+    const id = crypto.randomUUID();
+    await query('INSERT INTO user_recommendations (id, user_id, module, input_json, result_json) VALUES ($1, $2, $3, $4, $5)', [id, String(req.monetaUser.id), module, inputJson, resultJson]);
+    res.status(201).json({ id, saved: true });
+  } catch (error) {
+    console.error('Recommendation save failed:', error.code || error.name || 'database error');
+    res.status(503).json({ message: 'Your recommendation could not be saved right now.' });
+  }
+});
+
+app.post('/api/catalogue/admin/refresh', originGuard, async (req, res) => {
+  const expected = process.env.CATALOGUE_ADMIN_TOKEN?.trim();
+  const supplied = req.get('x-moneta-admin-token') || '';
+  const authorized = Boolean(expected) && supplied.length === expected.length && crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
+  if (!authorized) {
+    return res.status(403).json({ message: 'Catalogue administrator access required.' });
+  }
+  try {
+    await seedTrustedCatalogue();
+    res.json({ refreshed: true });
+  } catch (error) {
+    console.error('Catalogue refresh failed:', error.code || error.name || 'database error');
+    res.status(500).json({ message: 'Catalogue refresh failed.' });
+  }
+});
+
 app.post('/api/auth/logout', originGuard, async (req, res) => {
   const token = readCookie(req, COOKIE_NAME);
   if (token) {
@@ -292,6 +376,37 @@ app.use((error, _req, res, _next) => {
   res.status(500).json({ message: 'Something went wrong. Please try again.' });
 });
 
+const catalogueColumns = {
+  source_registry: ['id', 'authority', 'source_url', 'verification_status', 'last_verified_at', 'effective_from', 'notes'],
+  government_schemes: ['id', 'name', 'scope', 'states_json', 'category', 'short_benefit', 'eligibility_json', 'deadline_text', 'apply_url', 'source_id', 'verification_status', 'last_verified_at'],
+  insurance_products: ['id', 'provider_name', 'product_name', 'category', 'coverage_summary', 'premium_text', 'exclusions_text', 'waiting_period_text', 'eligibility_text', 'source_url', 'source_id', 'verification_status', 'last_verified_at'],
+  savings_products: ['id', 'name', 'provider', 'product_type', 'rate_text', 'effective_date_text', 'min_investment_text', 'lock_in_text', 'tax_text', 'risk_text', 'withdrawal_text', 'source_url', 'source_id', 'verification_status', 'last_verified_at'],
+  credit_cards: ['id', 'issuer', 'card_name', 'joining_fee_text', 'annual_fee_text', 'renewal_waiver_text', 'online_reward_rate', 'offline_reward_rate', 'monthly_cap_text', 'benefit_text', 'exclusions_text', 'income_requirement_text', 'apr_text', 'cash_advance_text', 'official_url', 'terms_url', 'source_id', 'verification_status', 'last_verified_at'],
+};
+
+function catalogueRow(table, row) {
+  if (table === 'government_schemes') return { ...row, states_json: JSON.stringify(row.states || []), eligibility_json: JSON.stringify(row.eligibility || {}) };
+  return row;
+}
+
+async function upsertCatalogueRow(table, rawRow) {
+  const row = catalogueRow(table, rawRow);
+  const columns = catalogueColumns[table];
+  const values = columns.map((column) => row[column] ?? null);
+  const placeholders = columns.map((_, index) => `$${index + 1}`).join(', ');
+  const updates = columns.filter((column) => column !== 'id').map((column) => `${column} = EXCLUDED.${column}`).join(', ');
+  await query(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${placeholders}) ON CONFLICT (id) DO UPDATE SET ${updates}`, values);
+}
+
+async function seedTrustedCatalogue() {
+  const cataloguePath = path.join(__dirname, 'trusted-finance-catalogue.json');
+  const catalogue = JSON.parse(fs.readFileSync(cataloguePath, 'utf8'));
+  for (const row of catalogue.sources || []) await upsertCatalogueRow('source_registry', row);
+  for (const table of ['government_schemes', 'insurance_products', 'savings_products', 'credit_cards']) {
+    for (const row of catalogue[table] || []) await upsertCatalogueRow(table, row);
+  }
+}
+
 async function start() {
   const schemaPath = path.join(__dirname, isSqlite ? 'schema.sqlite.sql' : 'schema.sql');
   if (isSqlite) {
@@ -305,6 +420,7 @@ async function start() {
     await pool.query(fs.readFileSync(schemaPath, 'utf8'));
     await pool.query('CREATE UNIQUE INDEX IF NOT EXISTS moneta_users_email_idx ON moneta_users (email) WHERE email IS NOT NULL');
   }
+  await seedTrustedCatalogue();
   app.listen(PORT, '0.0.0.0', () => console.log(`Moneta server listening on port ${PORT}`));
 }
 
