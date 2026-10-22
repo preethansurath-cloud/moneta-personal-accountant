@@ -32,7 +32,8 @@ if (isProduction && !APP_ORIGIN.startsWith('https://')) throw new Error('Set APP
 let pool = null;
 let sqlite = null;
 if (isSqlite) {
-  const dataDirectory = path.join(__dirname, 'data');
+  const configuredDataDirectory = process.env.MONETA_DATA_DIR?.trim();
+  const dataDirectory = configuredDataDirectory ? path.resolve(configuredDataDirectory) : path.join(__dirname, 'data');
   fs.mkdirSync(dataDirectory, { recursive: true });
   sqlite = new DatabaseSync(path.join(dataDirectory, 'moneta.sqlite'));
   sqlite.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');

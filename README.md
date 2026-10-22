@@ -2,6 +2,8 @@
 
 Moneta uses email-and-password sign-in. Signup and sign-in open the dashboard directly; no PIN, SMS OTP, or website-builder account verification is required. Email ownership is not verified in this prototype.
 
+Project source-of-truth documents: [PRD](PRD.md), [design system](DESIGN.md), [architecture](ARCHITECTURE.md), [database model](DATABASE.md), [API contract](API.md), and [coding rules](AGENTS.md).
+
 ## Run locally
 
 1. Install Node.js 22.13 or newer.
@@ -10,6 +12,12 @@ Moneta uses email-and-password sign-in. Signup and sign-in open the dashboard di
    ```powershell
    npm install
    npm start
+   ```
+
+   Run the core backend smoke test with:
+
+   ```powershell
+   npm test
    ```
 
 3. Open `http://localhost:3000`. The server creates a persistent local database at `data/moneta.sqlite` automatically. No SMS provider, PostgreSQL service, or `.env` file is needed for local development.
